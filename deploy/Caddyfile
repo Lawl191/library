@@ -1,0 +1,8 @@
+{$LAJIAO_DOMAIN} {
+    encode zstd gzip
+    reverse_proxy app:3197
+    header {
+        X-Content-Type-Options nosniff
+        Referrer-Policy same-origin
+    }
+}

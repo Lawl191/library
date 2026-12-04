@@ -1,0 +1,34 @@
+[Unit]
+Description=Lajiao personal learning knowledge service
+After=network.target
+
+[Service]
+Type=simple
+User=lajiao-knowledge
+Group=lajiao-knowledge
+WorkingDirectory=/opt/lajiao-knowledge
+Environment=NODE_ENV=production
+Environment=HOST=127.0.0.1
+Environment=PORT=3197
+Environment=DATA_DIR=/var/lib/lajiao-knowledge
+Environment=LAJIAO_DEMO=0
+EnvironmentFile=/etc/lajiao-knowledge.env
+ExecStart=/usr/bin/node /opt/lajiao-knowledge/server.mjs
+Restart=on-failure
+RestartSec=3s
+TimeoutStopSec=30s
+UMask=0077
+StateDirectory=lajiao-knowledge
+StateDirectoryMode=0700
+PrivateTmp=true
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/lajiao-knowledge
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

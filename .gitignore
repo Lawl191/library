@@ -1,0 +1,14 @@
+node_modules/
+.local-data/
+data/
+backups/
+.env
+.env.*
+!.env.example
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite-journal
+artifacts/
+__pycache__/
+*.pyc

@@ -1,0 +1,11 @@
+# Use this example when Caddy runs on the host, not in the Compose profile.
+# Replace the domain; DNS must point to the host and TCP 80/443 must reach Caddy.
+learning.example.com {
+    encode zstd gzip
+    reverse_proxy 127.0.0.1:3197
+    header {
+        X-Content-Type-Options nosniff
+        Referrer-Policy same-origin
+    }
+}
+# DSH / OneBot ports are intentionally not published or proxied here.

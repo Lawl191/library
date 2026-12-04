@@ -1,0 +1,71 @@
+name: lajiao-knowledge
+
+services:
+  app:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: lajiao-knowledge:local
+    init: true
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "127.0.0.1:3197:3197"
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "3197"
+      DATA_DIR: /data
+      LAJIAO_DEMO: "0"
+      LAJIAO_API_TOKEN: ${LAJIAO_API_TOKEN:?请先运行 deploy/install.sh 生成服务端令牌}
+      LAJIAO_SETUP_TOKEN: ${LAJIAO_SETUP_TOKEN:-}
+      LAJIAO_PUBLIC_ORIGIN: ${LAJIAO_PUBLIC_ORIGIN:-http://127.0.0.1:3197}
+      LAJIAO_COOKIE_SECURE: ${LAJIAO_COOKIE_SECURE:-0}
+      LAJIAO_AI_BASE_URL: ${LAJIAO_AI_BASE_URL:-}
+      LAJIAO_AI_MODEL: ${LAJIAO_AI_MODEL:-}
+      LAJIAO_AI_API_KEY: ${LAJIAO_AI_API_KEY:-}
+    volumes:
+      - type: bind
+        source: ${LAJIAO_DATA_DIR:-/var/lib/lajiao-knowledge}
+        target: /data
+    tmpfs:
+      - /tmp:size=128m,mode=1777
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  caddy:
+    image: caddy:2-alpine
+    profiles: [https]
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      LAJIAO_DOMAIN: ${LAJIAO_DOMAIN:-localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      app:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  caddy_data:
+  caddy_config:
