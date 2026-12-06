@@ -9,4 +9,6 @@ fi
 ARGS=(docker compose --env-file "$ENV_FILE" -f "$DEPLOY_DIR/compose.yml")
 DOMAIN="$(python3 "$DEPLOY_DIR/env-config.py" get-public "$ENV_FILE" LAJIAO_DOMAIN)"
 if [[ -n "$DOMAIN" ]]; then ARGS+=(--profile https); fi
+EMBEDDING_MODE="$(python3 "$DEPLOY_DIR/env-config.py" get-public "$ENV_FILE" LAJIAO_EMBEDDING_MODE)"
+if [[ "$EMBEDDING_MODE" == local ]]; then ARGS+=(--profile embeddings); fi
 exec "${ARGS[@]}" "$@"

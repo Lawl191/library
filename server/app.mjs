@@ -6,6 +6,9 @@ import { resolve, join, extname, sep } from 'node:path';
 import { Store } from './db.mjs';
 import { Security } from './security.mjs';
 import { AIService } from './ai.mjs';
+import { ModelPolicy } from './policy.mjs';
+import { RagService } from './rag/index.mjs';
+import { IndexWorker } from './indexer.mjs';
 import { seedDemo } from './seed.mjs';
 import { importSource, MAX_FILE_BYTES } from './imports.mjs';
 import { AppError, readJson, sendJson, filenameHeader, rejectScope, text } from './util.mjs';
@@ -83,6 +86,9 @@ export function createApp(supplied = {}) {
     publicOrigin: supplied.publicOrigin || '', secureCookie: supplied.secureCookie ?? (process.env.NODE_ENV === 'production'),
     aiBaseUrl: supplied.aiBaseUrl || '', aiModel: supplied.aiModel || '', aiApiKey: supplied.aiApiKey || '',
     aiTimeoutMs: supplied.aiTimeoutMs || 45000,
+    embeddingBaseUrl: supplied.embeddingBaseUrl || '', embeddingModel: supplied.embeddingModel || '', embeddingApiKey: supplied.embeddingApiKey || '',
+    embeddingRevision: supplied.embeddingRevision || '', embeddingQueryPrefix: supplied.embeddingQueryPrefix || '',
+    embeddingDimensions: supplied.embeddingDimensions, embeddingTimeoutMs: supplied.embeddingTimeoutMs || 15000,
   };
   if (options.production && options.demo) throw new Error('生产模式禁止LAJIAO_DEMO=1；请使用单独的开发演示进程');
   if (options.publicOrigin) {
@@ -92,11 +98,17 @@ export function createApp(supplied = {}) {
   const store = new Store(options.dataDir);
   let security;
   let ai;
+  let policy;
+  let rag;
+  let indexer;
   try {
     if (options.demo) seedDemo(store);
     else if (store.owner()?.is_demo) throw new Error('演示数据库不能作为真实个人库启动，请使用独立DATA_DIR');
     security = new Security(store, options);
-    ai = new AIService(store, options);
+    policy = new ModelPolicy({ secrets: [options.aiApiKey, options.embeddingApiKey, options.apiToken, options.setupToken] });
+    rag = new RagService(store, { ...options, policy });
+    indexer = new IndexWorker(store, rag, supplied);
+    ai = new AIService(store, { ...options, policy, rag });
   } catch (error) { store.close(); throw error; }
 
   const server = createServer(async (req, res) => {
@@ -115,6 +127,7 @@ export function createApp(supplied = {}) {
       rejectScope(Object.fromEntries(url.searchParams));
       const method = req.method;
       const respond = (data, status = 200) => sendJson(res, status, data);
+      const respondChanged = (value, userId, status = 200) => { if (supplied.autoIndex !== false) indexer.schedule(userId); return respond(value, status); };
       if (pathname === '/api/health' && method === 'GET') return respond({ ok: true });
       if (pathname === '/api/auth/status' && method === 'GET') {
         if (req.headers.authorization) {
@@ -143,13 +156,27 @@ export function createApp(supplied = {}) {
         if (auth.bearer) throw new AppError(400, '服务凭据需由部署者轮换，不能通过浏览器登出接口撤销', 'SERVICE_TOKEN_LOGOUT');
         return respond(security.logout(req, res, auth));
       }
-      if (pathname === '/api/bootstrap' && method === 'GET') return respond(store.bootstrap(userId, { demo: options.demo, aiConfigured: ai.configured }));
+      if (pathname === '/api/bootstrap' && method === 'GET') return respond({ ...store.bootstrap(userId, { demo: options.demo, aiConfigured: ai.configured }), rag: { ...rag.status(userId), worker: indexer.status() } });
+      if (pathname === '/api/rag/status' && method === 'GET') return respond({ ...rag.status(userId), worker: indexer.status() });
+      if (pathname === '/api/rag/search' && method === 'POST') {
+        security.rate(req, 'retrieval', 40);
+        const question = text(data.question, '问题', { min: 1, max: 2000 });
+        const noteId = data.noteId ? text(data.noteId, '笔记ID', { min: 1, max: 100 }) : undefined;
+        if (data.limit !== undefined && (!Number.isInteger(data.limit) || data.limit < 1 || data.limit > 12)) throw new AppError(400, '检索条数必须是1至12的整数', 'INVALID_LIMIT');
+        return respond(await rag.retrieve(userId, question, { noteId, limit: data.limit ?? 6 }));
+      }
+      if (pathname === '/api/rag/reindex' && method === 'POST') {
+        security.rate(req, 'reindex', 6);
+        if (Object.keys(data).length) throw new AppError(400, '索引更新不接受文件路径、模型或身份参数', 'INVALID_INPUT');
+        indexer.schedule(userId);
+        return respond({ queued: true, status: rag.status(userId) }, 202);
+      }
       if (pathname === '/api/notes' && method === 'GET') return respond(store.listNotes(userId, { q: url.searchParams.get('q') || '', course: url.searchParams.get('course') || '', status: url.searchParams.get('status') || '', deleted: url.searchParams.get('deleted') === '1' }));
-      if (pathname === '/api/notes' && method === 'POST') return respond(store.createNote(userId, data), 201);
+      if (pathname === '/api/notes' && method === 'POST') return respondChanged(store.createNote(userId, data), userId, 201);
       let match;
-      if ((match = pathname.match(/^\/api\/notes\/([^/]+)\/revisions\/([^/]+)\/restore$/)) && method === 'POST') return respond(store.restoreRevision(userId, match[1], match[2], data.version));
+      if ((match = pathname.match(/^\/api\/notes\/([^/]+)\/revisions\/([^/]+)\/restore$/)) && method === 'POST') return respondChanged(store.restoreRevision(userId, match[1], match[2], data.version), userId);
       if ((match = pathname.match(/^\/api\/notes\/([^/]+)\/revisions$/)) && method === 'GET') return respond(store.revisions(userId, match[1]));
-      if ((match = pathname.match(/^\/api\/notes\/([^/]+)\/restore$/)) && method === 'POST') return respond(store.restoreNote(userId, match[1]));
+      if ((match = pathname.match(/^\/api\/notes\/([^/]+)\/restore$/)) && method === 'POST') return respondChanged(store.restoreNote(userId, match[1]), userId);
       if ((match = pathname.match(/^\/api\/notes\/([^/]+)\/visit$/)) && method === 'POST') return respond(store.visitNote(userId, match[1]));
       if ((match = pathname.match(/^\/api\/notes\/([^/]+)\/export$/)) && method === 'GET') {
         const note = store.getNote(userId, match[1], { includeDeleted: true });
@@ -160,8 +187,8 @@ export function createApp(supplied = {}) {
       }
       if ((match = pathname.match(/^\/api\/notes\/([^/]+)$/))) {
         if (method === 'GET') return respond(store.getNote(userId, match[1], { includeDeleted: true }));
-        if (method === 'PUT') return respond(store.updateNote(userId, match[1], data));
-        if (method === 'DELETE') return respond(store.deleteNote(userId, match[1], data.version));
+        if (method === 'PUT') return respondChanged(store.updateNote(userId, match[1], data), userId);
+        if (method === 'DELETE') return respondChanged(store.deleteNote(userId, match[1], data.version), userId);
       }
       if (pathname === '/api/courses' && method === 'GET') return respond(store.listCourses(userId));
       if (pathname === '/api/courses' && method === 'POST') return respond(store.createCourse(userId, data), 201);
@@ -185,7 +212,7 @@ export function createApp(supplied = {}) {
       }
       if (pathname === '/api/import' && method === 'POST') {
         security.rate(req, 'import', 12);
-        return respond(await importSource(store, userId, data), 201);
+        return respondChanged(await importSource(store, userId, data), userId, 201);
       }
       if (pathname === '/api/sources' && method === 'GET') return respond(store.listSources(userId));
       if ((match = pathname.match(/^\/api\/sources\/([^/]+)\/download$/)) && method === 'GET') {
@@ -228,16 +255,21 @@ export function createApp(supplied = {}) {
   server.requestTimeout = 30000;
   server.headersTimeout = 15000;
   server.keepAliveTimeout = 5000;
-  let closed = false;
+  if (supplied.autoIndex !== false) server.once('listening', () => indexer.start());
+  let closing;
   return {
-    server, store, security, ai, options,
-    async close() {
-      if (closed) return;
-      closed = true;
-      if (server.listening) {
-        await new Promise((complete, reject) => { server.close(error => error ? reject(error) : complete()); server.closeIdleConnections(); });
-      }
-      store.close();
+    server, store, security, ai, policy, rag, indexer, options,
+    close() {
+      if (closing) return closing;
+      const httpStopped = server.listening ? new Promise((complete, reject) => {
+        server.close(error => error ? reject(error) : complete());
+        server.closeIdleConnections();
+      }) : Promise.resolve();
+      ai.close();
+      const indexerStopped = indexer.close();
+      const ragStopped = rag.close();
+      closing = Promise.all([httpStopped, indexerStopped, ragStopped]).then(() => { store.close(); });
+      return closing;
     },
   };
 }

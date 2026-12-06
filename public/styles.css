@@ -22,3 +22,9 @@
 
 /* Keep the select affordance inset and consistent across browsers. */
 select,.small-select,.editor-meta select,.form-field select{appearance:none;-webkit-appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");background-repeat:no-repeat;background-size:14px 14px;background-position:right 11px center;padding-right:34px}
+.rag-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.answer-evidence { display: grid; gap: 10px; margin-top: 20px; }
+.evidence-card { border: 1px solid var(--border, #e3e6ec); border-radius: 10px; padding: 12px 14px; }
+.evidence-card summary { cursor: pointer; line-height: 1.6; }
+.evidence-card summary small { margin-left: 12px; color: #6b7280; font-weight: 400; }
+.evidence-excerpt { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.8; padding: 10px 0; }

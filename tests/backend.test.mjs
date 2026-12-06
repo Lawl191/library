@@ -258,7 +258,7 @@ test('configured AI uses actual authorized notes, never silently saves drafts an
   let responder = async input => {
     const data = JSON.parse(input.messages.at(-1).content);
     if ('material' in data) return { title: 'AI建议草稿', content: '仅建议，不直接保存。', concepts: ['SJF'], questions: [{ text: '再检查非抢占条件' }] };
-    return { answer: '本题采用非抢占SJF。[1]', sourceIds: [data.notes[0].id] };
+    return { answer: '本题采用非抢占SJF。[1]', sourceChunkIds: [data.notes[0].chunkId] };
   };
   const upstream = createServer(async (req, res) => {
     try {
@@ -278,7 +278,10 @@ test('configured AI uses actual authorized notes, never silently saves drafts an
   const note = (await h.request('/api/notes', { method: 'POST', body: { title: 'SJF', content: '本题采用非抢占SJF。' } })).data;
   const answer = await h.request('/api/ai/ask', { method: 'POST', body: { question: 'SJF采用什么规则？', noteId: note.id } });
   assert.equal(answer.status, 200, JSON.stringify(answer.data));
-  assert.deepEqual(answer.data.sources, [{ id: note.id, title: note.title }]);
+  assert.deepEqual(answer.data.sources.map(({ id, title }) => ({ id, title })), [{ id: note.id, title: note.title }]);
+  assert.equal(answer.data.sources[0].noteVersion, 1);
+  assert.equal(answer.data.sources[0].excerpt, note.content);
+  assert.equal(answer.data.retrieval.mode, 'keyword');
   const draft = await h.request('/api/ai/organize', { method: 'POST', body: { text: note.content, noteId: note.id, version: 1 } });
   assert.equal(draft.status, 200);
   assert.equal(draft.data.savedNote, null);

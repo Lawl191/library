@@ -210,13 +210,34 @@ function chooseFiles(files) {
 function fileBase64(file) {return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onerror=()=>reject(new Error('无法读取这个文件，请重新选择。'));reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.readAsDataURL(file);});}
 function fileMime(file) {if(file.type)return file.type;const ext=file.name.split('.').pop().toLowerCase();return ({md:'text/markdown',markdown:'text/markdown',txt:'text/plain',pdf:'application/pdf',png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp'})[ext]||'application/octet-stream';}
 function openSettings() {
-  showModal('settings','我的学习库',`<p>整理与保存由你确认。全量导出包含版本、回收站和原始附件，适合保留个人副本。</p><div class="settings-row"><span>当前用户</span><strong>${esc(state.data.user?.name||'我的空间')}</strong></div><div class="settings-row"><span>资料环境</span><strong>${state.data.demo?'演示库 · 虚构示例':'个人学习库'}</strong></div><div class="settings-row"><span>智能整理与资料问答</span><strong>${state.data.aiConfigured?'已连接模型':'尚未配置模型'}</strong></div>${!state.data.aiConfigured?'<div class="notice" style="margin-top:20px">'+icon('info')+'<span>连接模型后可使用智能整理与提问。当前仍可正常编辑、搜索、关联概念和安排学习路径。</span></div>':''}<div class="modal-footer" style="justify-content:flex-start"><button class="button primary" data-action="export-all">${icon('download')}导出全部资料</button><button class="button" data-action="export-json">导出 JSON</button><button class="button quiet" data-action="logout">${icon('logout')}退出登录</button></div>`);
+  showModal('settings','我的学习库',`<p>整理与保存由你确认。全量导出包含版本、回收站和原始附件，适合保留个人副本。</p><div class="settings-row"><span>当前用户</span><strong>${esc(state.data.user?.name||'我的空间')}</strong></div><div class="settings-row"><span>资料环境</span><strong>${state.data.demo?'演示库 · 虚构示例':'个人学习库'}</strong></div><div class="settings-row"><span>智能整理与资料问答</span><strong>${state.data.aiConfigured?'已配置回答模型':'尚未配置回答模型'}</strong></div><section id="rag-settings" aria-live="polite">${renderRagSettings(state.data.rag)}</section><div class="modal-footer" style="justify-content:flex-start"><button class="button primary" data-action="export-all">${icon('download')}导出全部资料</button><button class="button" data-action="export-json">导出 JSON</button><button class="button quiet" data-action="logout">${icon('logout')}退出登录</button></div>`);
+  refreshRagSettings();
+}
+function renderRagSettings(rag) {
+  if(!rag)return '<p class="muted">正在读取检索状态…</p>';
+  const problem=rag.lastError||rag.worker?.lastError;
+  const status=!rag.configured?'未配置 · 使用关键词':problem?(rag.indexedChunks>0?'部分资料待处理':'索引暂未就绪'):rag.pendingNotes>0?'正在建立索引':rag.indexedNotes>0?'当前资料已建立索引':'等待添加资料';
+  return `<div class="settings-row"><span>语义检索</span><strong>${esc(status)}</strong></div>${rag.configured?`<div class="settings-row"><span>笔记索引</span><strong>${Number(rag.indexedNotes)||0} / ${Number(rag.activeNotes)||0} 篇 · ${Number(rag.chunks)||0} 个片段</strong></div>`:''}<p class="small muted">${rag.configured?'保存后会自动更新索引。检索暂不可用时，已有笔记仍能编辑和用关键词查找。':'可先用关键词查资料；配置语义检索后，支持按相近意思寻找笔记。'}${rag.blockedNotes>0?` 有 ${Number(rag.blockedNotes)} 篇笔记未通过输入检查，请检查其中的控制字符；原文仍已保存。`:''}${!state.data.aiConfigured?' 尚未配置回答模型，目前会直接展示找到的资料。':''}</p><div class="rag-actions"><button class="button small" data-action="rag-refresh">${icon('refresh')}刷新状态</button>${rag.configured?'<button class="button small" data-action="rag-reindex">更新资料索引</button>':''}</div>`;
+}
+async function refreshRagSettings() {
+  try{const rag=await api('/api/rag/status');state.data.rag=rag;const target=$('#rag-settings');if(target)target.innerHTML=renderRagSettings(rag);}catch(error){const target=$('#rag-settings');if(target)target.innerHTML=`<p class="muted">${esc(error.message)}</p>`;}
+}
+function retrievalLabel(retrieval) {
+  if(!retrieval)return '';
+  const mode=retrieval.mode==='hybrid'?'关键词与语义检索':'关键词检索';
+  if(!retrieval.degraded)return mode;
+  const reasons={EMBEDDING_NOT_CONFIGURED:'未配置语义检索',EMBEDDING_INDEX_PENDING:'部分资料尚未建立索引',EMBEDDING_QUERY_TOO_LONG:'问题较长，使用关键词查找',RAG_INPUT_REJECTED:'部分资料未通过输入检查',RAG_UNSAFE_PASSAGE_SKIPPED:'部分片段未通过显示检查',EMBEDDING_INDEX_CORRUPT:'部分索引待修复'};
+  const warnings=retrieval.warnings?.length?retrieval.warnings:[retrieval.reason];
+  const labels=[...new Set(warnings.map(reason=>reasons[reason]||'语义服务暂不可用'))];
+  return `${mode} · ${labels.slice(0,2).join('；')}`;
+}
+function renderEvidence(sources) {
+  return `<div class="answer-evidence">${sources.map((source,index)=>`<details class="evidence-card"><summary><span>${index+1}. ${esc(source.title)}</span><small>版本 ${Number(source.noteVersion)||1}</small></summary><p class="evidence-excerpt">${esc(source.excerpt||'')}</p><a class="text-link" href="#/note/${enc(source.id)}" data-nav="note/${enc(source.id)}">打开原笔记</a></details>`).join('')}</div>`;
 }
 function aiUnavailable() {showModal('ai-unavailable','智能助手尚未连接',`<div class="notice">${icon('spark')}<span>连接模型后即可使用智能整理和资料问答。</span></div><p>你现在可以正常写笔记、建立概念关联、记录疑问和学习路径。</p><div class="modal-footer"><button class="button primary" data-action="close-modal">继续使用学习库</button></div>`);}
 function openAsk(noteId) {
-  if(!state.data.aiConfigured){aiUnavailable();return;}
   const note=noteId?state.data.notes.find(n=>n.id===noteId)||state.currentNote:null;
-  showModal('ask',note?'围绕这条笔记提问':'向学习资料提问',`<p>${note?`将结合“${esc(note.title)}”及授权资料回答。`:'在当前个人学习库中寻找相关内容，并标出引用来源。'} 模型可能出错，请核对原文。</p><form data-form="ask"><input type="hidden" name="noteId" value="${esc(noteId||'')}"><div class="form-error" role="alert"></div><div class="form-field"><label for="ask-question">你想弄清楚什么</label><textarea id="ask-question" name="question" maxlength="4000" placeholder="例如：我的笔记中，等待时间和周转时间有什么区别？" autofocus required></textarea></div><div style="display:flex;justify-content:flex-end"><button type="submit" class="button primary">${icon('spark')}查资料并回答</button></div></form><div id="ai-answer"></div>`,true);
+  showModal('ask',note?'围绕这条笔记提问':'向学习资料提问',`<p>${note?`将结合“${esc(note.title)}”查找资料。`:'在当前个人学习库中寻找相关内容，并保留笔记与版本依据。'} ${state.data.aiConfigured?'模型可能出错，请核对原文。':'回答模型尚未配置，本次会直接展示检索到的资料。'}</p><form data-form="ask"><input type="hidden" name="noteId" value="${esc(noteId||'')}"><div class="form-error" role="alert"></div><div class="form-field"><label for="ask-question">你想弄清楚什么</label><textarea id="ask-question" name="question" maxlength="2000" placeholder="例如：我的笔记中，等待时间和周转时间有什么区别？" autofocus required></textarea></div><div style="display:flex;justify-content:flex-end"><button type="submit" class="button primary">${icon('spark')}${state.data.aiConfigured?'查资料并回答':'检索学习资料'}</button></div></form><div id="ai-answer"></div>`,true);
 }
 function openOrganize(noteId,fromEditor=false) {
   if(!state.data.aiConfigured){aiUnavailable();return;}
@@ -329,6 +350,8 @@ async function handleAction(button) {
     case 'import':openImport();return;
     case 'source':await openSource(id);return;
     case 'settings':openSettings();return;
+    case 'rag-refresh':await refreshRagSettings();return;
+    case 'rag-reindex':button.disabled=true;try{await api('/api/rag/reindex',{method:'POST'});toast('索引更新已排队，稍后刷新可查看进度。');await refreshRagSettings();}finally{if(button.isConnected)button.disabled=false;}return;
     case 'export-all':download('/api/export?format=zip','lajiao-learning-library.zip');toast('正在下载全库资料，包含附件、版本和回收站。');return;
     case 'export-json':download('/api/export','lajiao-learning-library.json');return;
     case 'logout':if(state.editor?.dirty&&!window.confirm('仍有未保存修改，确定退出登录吗？'))return;await api('/api/logout',{method:'POST'});state.editor=null;closeModal();state.auth=await api('/api/auth/status');state.data=null;renderAuth();return;
@@ -372,8 +395,10 @@ async function handleForm(form) {
     }
     if(type==='ask'){
       const question=fields.get('question').trim();if(!question)throw new Error('请先输入问题。');$('#ai-answer').innerHTML='<div class="loading-block"><span class="spinner"></span></div>';state.modalBusy=true;
-      const result=await api('/api/ai/ask',{method:'POST',body:{question,...(fields.get('noteId')?{noteId:fields.get('noteId')}:{})}});state.modalBusy=false;
-      $('#ai-answer').innerHTML=`<div class="ai-answer"><div class="markdown">${markdown(result.answer)}</div><div class="answer-sources">${(result.sources||[]).map((s,index)=>`<a class="tag" href="#/note/${enc(s.id)}" data-nav="note/${enc(s.id)}">${index+1}. ${esc(s.title)}</a>`).join('')}</div><p class="small muted" style="margin-top:14px">${result.sources?.length?'可打开引用笔记核对依据。':'这次回答未提供库内引用，请自行核对。'}</p></div>`;return;
+      const result=await api(state.data.aiConfigured?'/api/ai/ask':'/api/rag/search',{method:'POST',body:{question,...(fields.get('noteId')?{noteId:fields.get('noteId')}:{})}});state.modalBusy=false;
+      const sources=result.sources||(result.hits||[]).map(hit=>({id:hit.noteId,title:hit.title,noteVersion:hit.noteVersion,excerpt:hit.text}));
+      const answer=result.answer||(sources.length?'找到以下相关资料，可展开查看片段。':'没有找到相关资料，请补充笔记或换一种说法。');
+      $('#ai-answer').innerHTML=`<div class="ai-answer"><p class="small muted">${esc(retrievalLabel(result.retrieval||result))}</p><div class="markdown">${markdown(answer)}</div>${renderEvidence(sources)}<p class="small muted" style="margin-top:14px">${sources.length?'引用片段对应检索时的笔记版本，打开原文可继续核对。':'现有资料不足，本次没有库内引用。'}</p></div>`;return;
     }
     if(type==='import'){
       if(!state.importFiles.length)throw new Error('请选择至少一份资料。');state.modalBusy=true;const courseId=fields.get('course');const results=[];let failures=0;const warnings=[];const files=[...state.importFiles];

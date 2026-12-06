@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, chmodSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { AppError, id, now, jsonParse, text, choice, boolean, stringArray, questions, version, summary } from './util.mjs';
+import { RAG_SCHEMA } from './rag/schema.mjs';
 
 const schema = [
   'CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY,name TEXT NOT NULL,password_hash TEXT,is_demo INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL)',
@@ -59,9 +60,15 @@ export class Store {
     chmodSync(this.databasePath, 0o600);
     this.db.exec('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA synchronous = FULL;');
     const existingVersion = this.db.prepare('PRAGMA user_version').get().user_version;
-    if (existingVersion > 1) { this.db.close(); throw new Error('数据库版本高于此程序支持的版本'); }
+    if (existingVersion > 2) { this.db.close(); throw new Error('数据库版本高于此程序支持的版本'); }
     this.transactionDepth = 0;
-    this.transaction(() => { for (const sql of schema) this.db.exec(sql); this.db.exec('PRAGMA user_version = 1'); });
+    try {
+      this.transaction(() => {
+        for (const sql of schema) this.db.exec(sql);
+        for (const sql of RAG_SCHEMA) this.db.exec(sql);
+        this.db.exec('PRAGMA user_version = 2');
+      });
+    } catch (error) { this.db.close(); throw error; }
   }
 
   close() { this.db.close(); }

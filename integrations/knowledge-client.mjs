@@ -79,6 +79,27 @@ export function createKnowledgeClient({
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 300_000) throw new TypeError('timeoutMs 无效。');
   if (!Number.isSafeInteger(maxResponseBytes) || maxResponseBytes < 1) throw new TypeError('maxResponseBytes 无效。');
 
+  const tokenForms = [...new Set([apiToken, encodeURIComponent(apiToken), Buffer.from(apiToken).toString('base64'), Buffer.from(apiToken).toString('base64url')])].sort((a, b) => b.length - a.length);
+  const redactToken = value => tokenForms.reduce((result, token) => result.split(token).join('[REDACTED_SECRET]'), value);
+  function safeResponse(value) {
+    let visited = 0;
+    const visit = (item, depth) => {
+      if (++visited > 100_000 || depth > 32) throw new KnowledgeServiceError('服务响应结构超出限制。', { code: 'INVALID_RESPONSE' });
+      if (typeof item === 'string') return redactToken(item);
+      if (Array.isArray(item)) return item.map(child => visit(child, depth + 1));
+      if (!item || typeof item !== 'object') return item;
+      const output = {};
+      for (const [key, child] of Object.entries(item)) {
+        if (['__proto__', 'constructor', 'prototype'].includes(key) || redactToken(key) !== key) {
+          throw new KnowledgeServiceError('服务响应结构无效。', { code: 'INVALID_RESPONSE' });
+        }
+        output[key] = visit(child, depth + 1);
+      }
+      return output;
+    };
+    return visit(value, 0);
+  }
+
   async function request(method, path, body, query) {
     const url = new URL(path, base);
     for (const [key, value] of Object.entries(query ?? {})) {
@@ -100,11 +121,13 @@ export function createKnowledgeClient({
         redirect: 'error',
         credentials: 'omit',
       });
-      const data = await readJson(response, maxResponseBytes);
+      // A misconfigured service must not echo the bearer credential back into a
+      // model tool result, including a version-conflict payload or an error.
+      const data = safeResponse(await readJson(response, maxResponseBytes));
       if (!response.ok) {
-        throw new KnowledgeServiceError(typeof data?.error === 'string' ? data.error : 'Knowledge Service 请求失败。', {
+        throw new KnowledgeServiceError(typeof data?.error === 'string' ? data.error.slice(0, 400) : 'Knowledge Service 请求失败。', {
           status: response.status,
-          code: typeof data?.code === 'string' ? data.code : `HTTP_${response.status}`,
+          code: typeof data?.code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(data.code) ? data.code : `HTTP_${response.status}`,
           current: data?.current,
         });
       }
@@ -133,6 +156,7 @@ export function createKnowledgeClient({
     getConcept: (conceptId) => request('GET', `/api/concepts/${id(conceptId, 'conceptId')}`),
     createRelation: (relation) => request('POST', '/api/relations', relation),
     createPath: (path) => request('POST', '/api/paths', path),
+    retrieve: ({ question, noteId, limit } = {}) => request('POST', '/api/rag/search', { question, noteId, limit }),
     organize: (input) => request('POST', '/api/ai/organize', input),
     ask: (input) => request('POST', '/api/ai/ask', input),
   });

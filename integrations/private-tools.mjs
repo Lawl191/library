@@ -14,11 +14,26 @@ function identity(value) {
   return null;
 }
 
+function dataObject(value) {
+  return !!value && typeof value === 'object' && !Array.isArray(value) &&
+    [Object.prototype, null].includes(Object.getPrototypeOf(value)) &&
+    Reflect.ownKeys(value).every(key => typeof key === 'string' &&
+      Object.hasOwn(Object.getOwnPropertyDescriptor(value, key), 'value'));
+}
+
+function freezeSchema(value) {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    Object.values(value).forEach(freezeSchema);
+    Object.freeze(value);
+  }
+  return value;
+}
+
 /** This function consumes adapter metadata, never the text of a conversation. */
 export function assertPrivateOwnerContext(context, ownerId) {
   const owner = identity(ownerId);
-  if (!owner || !context || context.transportVerified !== true || context.channel !== 'qq' ||
-      context.conversationType !== 'private' || context.groupId != null ||
+  if (!owner || !dataObject(context) || !['transportVerified', 'channel', 'conversationType', 'actorId'].every(key => Object.hasOwn(context, key)) || context.transportVerified !== true || context.channel !== 'qq' ||
+      context.conversationType !== 'private' || context.groupId != null || context.group_id != null ||
       identity(context.actorId) !== owner) {
     throw new KnowledgeAccessError();
   }
@@ -31,18 +46,21 @@ const stringList = { type: 'array', items: recordId, maxItems: 100 };
 const version = { type: 'integer', minimum: 1 };
 
 function validate(input, properties, required) {
-  if (!input || typeof input !== 'object' || Array.isArray(input) || ![Object.prototype, null].includes(Object.getPrototypeOf(input))) {
+  if (!dataObject(input)) {
     throw new TypeError('工具参数必须是 JSON 对象。');
   }
-  for (const key of Object.keys(input)) if (!Object.hasOwn(properties, key)) throw new TypeError(`不允许的工具参数：${key}`);
+  // Never echo unknown keys: an attacker can put a credential in the key itself.
+  for (const key of Reflect.ownKeys(input)) if (!Object.hasOwn(properties, key)) throw new TypeError('不允许的工具参数。');
   for (const key of required) if (!Object.hasOwn(input, key)) throw new TypeError(`缺少参数：${key}`);
   for (const [key, value] of Object.entries(input)) {
     const rule = properties[key];
-    if (rule.type === 'string' && (typeof value !== 'string' || value.trim().length < (rule.minLength || 0) || value.length > rule.maxLength || (rule.pattern && !new RegExp(rule.pattern).test(value)))) {
+    if (rule.type === 'string' && (typeof value !== 'string' || value.includes('\0') || value.trim().length < (rule.minLength || 0) || value.length > rule.maxLength || (rule.pattern && !new RegExp(rule.pattern).test(value)))) {
       throw new TypeError(`参数 ${key} 不是符合长度或格式要求的文字。`);
     }
-    if (rule.type === 'integer' && (!Number.isSafeInteger(value) || value < rule.minimum)) throw new TypeError(`参数 ${key} 不是有效整数。`);
-    if (rule.type === 'array' && (!Array.isArray(value) || value.length > rule.maxItems || value.some((item) => typeof item !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(item)))) {
+    if (rule.type === 'integer' && (!Number.isSafeInteger(value) || value < rule.minimum || (rule.maximum !== undefined && value > rule.maximum))) throw new TypeError(`参数 ${key} 不是有效整数。`);
+    if (rule.type === 'array' && (!Array.isArray(value) || Object.getPrototypeOf(value) !== Array.prototype || value.length > rule.maxItems ||
+        Reflect.ownKeys(value).some(item => typeof item !== 'string' || (item !== 'length' && !/^(?:0|[1-9]\d*)$/.test(item)) || !Object.hasOwn(Object.getOwnPropertyDescriptor(value, item), 'value')) ||
+        [...value].some((item) => typeof item !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(item)))) {
       throw new TypeError(`参数 ${key} 不是有效标识列表。`);
     }
     if (rule.enum && !rule.enum.includes(value)) throw new TypeError(`参数 ${key} 不在允许值中。`);
@@ -68,20 +86,23 @@ export function createPrivateKnowledgeTools({ client, ownerId, trustedContext } 
   });
 
   function tool(name, description, properties, required, run) {
-    const inputSchema = Object.freeze({ type: 'object', properties, required, additionalProperties: false });
+    const inputSchema = freezeSchema({ type: 'object', properties: structuredClone(properties), required: [...required], additionalProperties: false });
     return Object.freeze({
       name, description, inputSchema,
       execute: async (input = {}) => {
         assertPrivateOwnerContext(context, owner);
-        return run(validate(input, properties, required));
+        return run(validate(input, inputSchema.properties, inputSchema.required));
       },
     });
   }
 
   return Object.freeze([
-    tool('knowledge_search_notes', '在主人个人学习库内搜索笔记；不读取群库、服务器文件或凭据。', {
+    tool('knowledge_search_notes', '在主人个人学习库内按关键词搜索笔记；不读取群库、服务器文件或凭据。', {
       query: text(300), course: recordId,
     }, [], ({ query, course }) => client.listNotes({ query, course })),
+    tool('knowledge_retrieve', '在主人个人库内按学习问题检索片段，返回后端提供的真实来源、版本与检索模式；不需要聊天生成模型。', {
+      question: text(2000), noteId: recordId, limit: { type: 'integer', minimum: 1, maximum: 12 },
+    }, ['question'], (input) => client.retrieve(input)),
     tool('knowledge_get_note', '读取个人库中一篇指定笔记及其版本。', {
       noteId: recordId,
     }, ['noteId'], ({ noteId }) => client.getNote(noteId)),

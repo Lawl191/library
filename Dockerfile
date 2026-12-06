@@ -17,6 +17,8 @@ COPY --chown=node:node server ./server
 COPY --chown=node:node public ./public
 COPY --chown=node:node integrations ./integrations
 COPY --chown=node:node deploy/initialize.mjs ./deploy/initialize.mjs
+COPY --chown=node:node deploy/verify-embedding.mjs ./deploy/verify-embedding.mjs
+COPY --chown=node:node deploy/rag-admin.mjs ./deploy/rag-admin.mjs
 
 USER node
 EXPOSE 3197

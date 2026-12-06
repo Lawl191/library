@@ -8,12 +8,14 @@ SKIP_INITIALIZE=0
 
 usage() {
   cat <<'TEXT'
-用法：sudo bash deploy/install.sh [--domain 学习库域名] [--data-dir /专用数据目录] [--skip-initialize]
+用法：sudo bash deploy/install.sh [--domain 学习库域名] [--data-dir /专用数据目录] [--with-embedding] [--skip-initialize]
 
 前提：已安装 Docker Engine、Docker Compose v2、Python 3 和 flock。
 默认仅监听 127.0.0.1:3197；填写域名将启用 Caddy，域名应指向此服务器，80/443应可用。
 账号密码在本机交互输入，不进入源码、命令参数或环境文件。
 --skip-initialize 仅构建并启动服务，正式账号仍需随后初始化。
+--with-embedding 启用内部 CPU 中文向量模型；首次需要从官方源下载依赖和模型。
+为本地 embedding 预留至少 2 GiB 可用内存和数 GiB 磁盘；实际资源应以目标服务器验收为准。
 重复执行保留现有账号、数据和服务令牌。不会安装或启动 DSH。
 TEXT
 }
@@ -24,6 +26,7 @@ while (($#)); do
       [[ $# -ge 2 ]] || { echo '选项缺少值。' >&2; exit 2; }
       CONFIG_ARGS+=("$1" "$2"); shift 2 ;;
     --skip-initialize) SKIP_INITIALIZE=1; shift ;;
+    --with-embedding) CONFIG_ARGS+=("--with-embedding"); shift ;;
     --help|-h) usage; exit 0 ;;
     *) echo "未知选项：$1" >&2; usage; exit 2 ;;
   esac
@@ -43,6 +46,7 @@ fi
 python3 "$DEPLOY_DIR/env-config.py" configure "$ENV_FILE" "${CONFIG_ARGS[@]}"
 DATA_PATH="$(python3 "$DEPLOY_DIR/env-config.py" get-public "$ENV_FILE" LAJIAO_DATA_DIR)"
 DOMAIN="$(python3 "$DEPLOY_DIR/env-config.py" get-public "$ENV_FILE" LAJIAO_DOMAIN)"
+EMBEDDING_MODE="$(python3 "$DEPLOY_DIR/env-config.py" get-public "$ENV_FILE" LAJIAO_EMBEDDING_MODE)"
 python3 - "$DATA_PATH" <<'PY'
 import os
 from pathlib import Path
@@ -65,11 +69,10 @@ exec 9>"$LOCK_PATH"
 flock -n 9 || { echo '已有安装、备份或恢复任务正在操作此数据目录。' >&2; exit 1; }
 
 echo '正在构建服务并检查健康状态。配置与令牌保存在 deploy/.env（仅管理员可读）。'
-if [[ -z "$DOMAIN" ]]; then
-  # An explicitly selected local-only configuration must also stop an older HTTPS profile.
-  docker compose --env-file "$ENV_FILE" -f "$DEPLOY_DIR/compose.yml" --profile https stop caddy >/dev/null
+bash "$DEPLOY_DIR/start-services.sh"
+if [[ "$EMBEDDING_MODE" == local ]]; then
+  bash "$DEPLOY_DIR/compose.sh" exec -T app node deploy/verify-embedding.mjs
 fi
-bash "$DEPLOY_DIR/compose.sh" up --build -d --wait --wait-timeout 180
 
 if [[ $SKIP_INITIALIZE -eq 1 ]]; then
   echo '服务已启动，尚未完成正式账号初始化。请执行：sudo bash deploy/compose.sh exec app node deploy/initialize.mjs'

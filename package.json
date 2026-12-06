@@ -1,6 +1,6 @@
 {
   "name": "lajiao-knowledge",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "辣椒学习库：个人学习文档、概念关联与受控智能整理",

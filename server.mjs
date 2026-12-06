@@ -16,6 +16,12 @@ const app = createApp({
   aiBaseUrl: process.env.LAJIAO_AI_BASE_URL || '',
   aiModel: process.env.LAJIAO_AI_MODEL || '',
   aiApiKey: process.env.LAJIAO_AI_API_KEY || '',
+  embeddingBaseUrl: process.env.LAJIAO_EMBEDDING_BASE_URL || '',
+  embeddingModel: process.env.LAJIAO_EMBEDDING_MODEL || '',
+  embeddingApiKey: process.env.LAJIAO_EMBEDDING_API_KEY || '',
+  embeddingRevision: process.env.LAJIAO_EMBEDDING_REVISION || '',
+  embeddingDimensions: process.env.LAJIAO_EMBEDDING_DIMENSIONS ? Number(process.env.LAJIAO_EMBEDDING_DIMENSIONS) : undefined,
+  embeddingQueryPrefix: process.env.LAJIAO_EMBEDDING_QUERY_PREFIX || '',
   publicOrigin: process.env.LAJIAO_PUBLIC_ORIGIN || '',
   secureCookie: process.env.LAJIAO_COOKIE_SECURE === '1' || (production && process.env.LAJIAO_COOKIE_SECURE !== '0'),
 });

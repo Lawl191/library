@@ -28,12 +28,99 @@ services:
       LAJIAO_AI_BASE_URL: ${LAJIAO_AI_BASE_URL:-}
       LAJIAO_AI_MODEL: ${LAJIAO_AI_MODEL:-}
       LAJIAO_AI_API_KEY: ${LAJIAO_AI_API_KEY:-}
+      LAJIAO_EMBEDDING_BASE_URL: ${LAJIAO_EMBEDDING_BASE_URL:-}
+      LAJIAO_EMBEDDING_MODEL: ${LAJIAO_EMBEDDING_MODEL:-}
+      LAJIAO_EMBEDDING_API_KEY: ${LAJIAO_EMBEDDING_API_KEY:-}
+      LAJIAO_EMBEDDING_REVISION: ${LAJIAO_EMBEDDING_REVISION:-}
+      LAJIAO_EMBEDDING_DIMENSIONS: ${LAJIAO_EMBEDDING_DIMENSIONS:-}
+      LAJIAO_EMBEDDING_QUERY_PREFIX: ${LAJIAO_EMBEDDING_QUERY_PREFIX:-}
+    networks: [default, embedding]
     volumes:
       - type: bind
         source: ${LAJIAO_DATA_DIR:-/var/lib/lajiao-knowledge}
         target: /data
     tmpfs:
       - /tmp:size=128m,mode=1777
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  embedding-download:
+    build:
+      context: ..
+      dockerfile: embeddings/Dockerfile
+    image: lajiao-embeddings:local
+    # Explicit `run --rm` only; ordinary `up --wait` must never include this job.
+    profiles: [embedding-download]
+    init: true
+    restart: "no"
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    # This one-shot process has outbound access, but no notes, database or API key.
+    networks: [default]
+    environment:
+      EMBEDDING_MODEL: ${LAJIAO_EMBEDDING_MODEL:-BAAI/bge-small-zh-v1.5}
+      EMBEDDING_REVISION: ${LAJIAO_EMBEDDING_REVISION:-7999e1d3359715c523056ef9478215996d62a620}
+      HF_HUB_OFFLINE: ${LAJIAO_EMBEDDING_OFFLINE:-0}
+    command: [python, download.py]
+    healthcheck:
+      disable: true
+    volumes:
+      - embedding_models:/models
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 64
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  embeddings:
+    build:
+      context: ..
+      dockerfile: embeddings/Dockerfile
+    image: lajiao-embeddings:local
+    profiles: [embeddings]
+    init: true
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    # No host port: only app and this service join the embedding network.
+    networks: [embedding]
+    # install.sh gates startup on a successful one-shot download before `up`.
+    # Without a complete cache the model stays unready; there is no online fallback.
+    environment:
+      EMBEDDING_API_KEY: ${LAJIAO_LOCAL_EMBEDDING_API_KEY:-}
+      EMBEDDING_MODEL: ${LAJIAO_EMBEDDING_MODEL:-BAAI/bge-small-zh-v1.5}
+      EMBEDDING_REVISION: ${LAJIAO_EMBEDDING_REVISION:-7999e1d3359715c523056ef9478215996d62a620}
+      EMBEDDING_DIMENSIONS: ${LAJIAO_EMBEDDING_DIMENSIONS:-512}
+      EMBEDDING_POOLING: ${LAJIAO_EMBEDDING_POOLING:-cls}
+      EMBEDDING_MAX_INPUTS: "16"
+      EMBEDDING_MAX_INPUT_TOKENS: "512"
+      EMBEDDING_MAX_TOTAL_TOKENS: "4096"
+      EMBEDDING_CONCURRENCY: "1"
+      EMBEDDING_REQUESTS_PER_MINUTE: "60"
+      EMBEDDING_THREADS: "2"
+      HF_HUB_OFFLINE: "1"
+    volumes:
+      - embedding_models:/models:ro
+    tmpfs:
+      - /tmp:size=128m,mode=1777
+    mem_limit: 1536m
+    cpus: 2.0
+    pids_limit: 128
     stop_grace_period: 30s
     logging:
       driver: json-file
@@ -69,3 +156,10 @@ services:
 volumes:
   caddy_data:
   caddy_config:
+  embedding_models:
+
+networks:
+  embedding:
+    # Notes are encoded without an internet route; a one-shot job seeds the cache.
+    driver: bridge
+    internal: true

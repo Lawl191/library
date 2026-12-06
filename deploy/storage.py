@@ -23,6 +23,7 @@ import urllib.request
 DEPLOY_DIR = Path(__file__).resolve().parent
 FORMAT = "lajiao-knowledge-backup"
 MAX_RESTORE_BYTES = 20 * 1024**3
+SUPPORTED_SCHEMA_VERSIONS = {1, 2}
 
 
 def run_checked(command, label, capture=False):
@@ -118,8 +119,8 @@ def validate_database(data_dir):
         if connection.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
             raise ValueError("SQLite 完整性检查未通过。")
         schema_version = connection.execute("PRAGMA user_version").fetchone()[0]
-        if schema_version != 1:
-            raise ValueError("备份数据库版本与当前首版服务不匹配；请先核对代码版本。")
+        if schema_version not in SUPPORTED_SCHEMA_VERSIONS:
+            raise ValueError("备份数据库版本不受当前服务支持；请先核对代码版本。")
         return schema_version
     finally:
         connection.close()
@@ -225,10 +226,11 @@ def extract_checked(archive_path, staging_dir, max_bytes=MAX_RESTORE_BYTES):
             with archive.extractfile(member) as source, target.open("xb") as output:
                 os.chmod(target, 0o600)
                 shutil.copyfileobj(source, output, length=1024 * 1024)
-    if not isinstance(manifest, dict) or manifest.get("format") != FORMAT or manifest.get("formatVersion") != 1 or manifest.get("schemaVersion") != 1:
+    if not isinstance(manifest, dict) or manifest.get("format") != FORMAT or manifest.get("formatVersion") != 1 or type(manifest.get("schemaVersion")) is not int or manifest.get("schemaVersion") not in SUPPORTED_SCHEMA_VERSIONS:
         raise ValueError("这不是当前服务支持的备份格式。")
     data = staging_dir / "data"
-    validate_database(data)
+    if validate_database(data) != manifest["schemaVersion"]:
+        raise ValueError("备份清单与 SQLite 数据库版本不一致。")
     return data
 
 
